@@ -50,6 +50,32 @@ type VacuumCommander interface {
 	Charge(ctx context.Context) error
 }
 
+// LockCommander abstracts a single door lock for testing.
+type LockCommander interface {
+	Name() string
+	Lock(ctx context.Context) error
+	Unlock(ctx context.Context) error
+}
+
+type lockAction int
+
+const (
+	lockActionNone lockAction = iota
+	lockActionLock
+	lockActionUnlock
+)
+
+func (a lockAction) String() string {
+	switch a {
+	case lockActionLock:
+		return "lock"
+	case lockActionUnlock:
+		return "unlock"
+	default:
+		return "none"
+	}
+}
+
 type alarmRoomCleaner interface {
 	AlarmRooms() []int
 	CleanRooms(ctx context.Context, rooms []int, repeat int) error
@@ -64,9 +90,20 @@ type Controller struct {
 	cleanCooldown   time.Duration
 	cooldownEnabled bool
 
+	// Door locks. Only touched by the poll goroutine.
+	locks    []LockCommander
+	lockWant lockAction      // pending command; retried each poll until all locks confirm
+	lockDone map[string]bool // locks that confirmed lockWant
+
 	mu        sync.RWMutex // protects state (read by HTTP handler, written by poll goroutine)
 	state     ControlState
 	lastAlarm verisure.ArmState
+}
+
+// SetLocks configures door locks to lock when the alarm arms and unlock when
+// it is disarmed. Must be called before Run.
+func (c *Controller) SetLocks(locks []LockCommander) {
+	c.locks = locks
 }
 
 // New creates a Controller.
@@ -150,6 +187,7 @@ func (c *Controller) poll(ctx context.Context) bool {
 	slog.Debug("controller: polled alarm", "state", alarm)
 
 	if alarm == c.lastAlarm {
+		c.applyLocks(ctx)
 		if alarm.IsDisengaged() && c.hasStartedVacuums() {
 			slog.Info("controller: alarm disengaged with pending vacuum — retrying dock")
 			c.onDisengaged(ctx)
@@ -166,7 +204,20 @@ func (c *Controller) poll(ctx context.Context) bool {
 	}
 
 	slog.Info("controller: alarm state changed", "from", c.lastAlarm, "to", alarm)
+	prev := c.lastAlarm
 	c.lastAlarm = alarm
+
+	// Locks first so slow vacuum calls cannot delay them. Unlock only on an
+	// observed armed → disarmed transition, never from an unknown prior state.
+	switch {
+	case alarm.IsArmed():
+		c.setLockWant(lockActionLock)
+	case alarm == verisure.ArmStateDisarmed && prev.IsArmed():
+		c.setLockWant(lockActionUnlock)
+	default:
+		c.setLockWant(lockActionNone)
+	}
+	c.applyLocks(ctx)
 	if err := c.store.SetAlarmState(string(alarm)); err != nil {
 		slog.Error("controller: store alarm state", "err", err)
 	}
@@ -421,6 +472,12 @@ func (c *Controller) reconcileOnStartup(ctx context.Context) {
 	c.lastAlarm = alarm
 	slog.Info("controller: current alarm state", "state", alarm)
 
+	// Ensure locks are locked if armed. Never unlock on startup.
+	if alarm.IsArmed() {
+		c.setLockWant(lockActionLock)
+		c.applyLocks(ctx)
+	}
+
 	anyActive := false
 	for _, v := range c.vacuums {
 		entry := st.Vacuums[v.Host()]
@@ -471,6 +528,42 @@ func (c *Controller) reconcileOnStartup(ctx context.Context) {
 		slog.Error("controller: persist alarm state on reconcile", "err", err)
 	}
 	slog.Info("controller: reconcile complete", "state", c.state, "alarm", alarm)
+}
+
+func (c *Controller) setLockWant(a lockAction) {
+	c.lockWant = a
+	c.lockDone = make(map[string]bool, len(c.locks))
+}
+
+// applyLocks sends the pending lock command to every lock that has not yet
+// confirmed it. Failures are retried on the next poll.
+func (c *Controller) applyLocks(ctx context.Context) {
+	if c.lockWant == lockActionNone || len(c.locks) == 0 {
+		return
+	}
+	pending := 0
+	for _, l := range c.locks {
+		if c.lockDone[l.Name()] {
+			continue
+		}
+		var err error
+		if c.lockWant == lockActionLock {
+			err = l.Lock(ctx)
+		} else {
+			err = l.Unlock(ctx)
+		}
+		if err != nil {
+			slog.Error("controller: lock command failed, will retry next poll",
+				"lock", l.Name(), "action", c.lockWant, "err", err)
+			pending++
+			continue
+		}
+		c.lockDone[l.Name()] = true
+	}
+	if pending == 0 {
+		slog.Info("controller: all locks confirmed", "action", c.lockWant)
+		c.lockWant = lockActionNone
+	}
 }
 
 func (c *Controller) setState(s ControlState) {

@@ -52,6 +52,13 @@ type Config struct {
 	CleanCooldownEnabled bool
 	RoborockTimeout      time.Duration
 
+	// Zigbee door locks via Zigbee2MQTT (optional; disabled when LockNames is empty)
+	MQTTURL       string
+	MQTTUsername  string
+	MQTTPassword  string
+	MQTTBaseTopic string
+	LockNames     []string // Zigbee2MQTT friendly names
+
 	// Persistence
 	StorePath string
 
@@ -163,6 +170,20 @@ func Load() (*Config, error) {
 		HTTPAddr:             optional("HTTP_ADDR", ":8080"),
 		LogLevel:             optional("LOG_LEVEL", "info"),
 		MFASecret:            optional("MFA_SECRET", ""),
+
+		MQTTURL:       optional("MQTT_URL", ""),
+		MQTTUsername:  optional("MQTT_USERNAME", ""),
+		MQTTPassword:  optional("MQTT_PASSWORD", ""),
+		MQTTBaseTopic: optional("MQTT_BASE_TOPIC", "zigbee2mqtt"),
+	}
+
+	for _, n := range strings.Split(os.Getenv("DANALOCK_NAMES"), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			cfg.LockNames = append(cfg.LockNames, n)
+		}
+	}
+	if len(cfg.LockNames) > 0 && cfg.MQTTURL == "" {
+		missing = append(missing, "MQTT_URL (required when DANALOCK_NAMES is set)")
 	}
 
 	// Load vacuums: ROBOROCK_0_HOST, ROBOROCK_0_TOKEN, ROBOROCK_0_NAME, ...

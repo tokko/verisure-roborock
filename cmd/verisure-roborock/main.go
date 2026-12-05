@@ -15,6 +15,7 @@ import (
 
 	"verisure-roborock/internal/config"
 	"verisure-roborock/internal/controller"
+	"verisure-roborock/internal/lock"
 	"verisure-roborock/internal/roborock"
 	"verisure-roborock/internal/store"
 	"verisure-roborock/internal/verisure"
@@ -133,6 +134,20 @@ func run() error {
 	}
 
 	ctrl := controller.New(verisureClient, vacuums, st, cfg.PollInterval, cfg.CleanCooldown, cfg.CleanCooldownEnabled)
+
+	if len(cfg.LockNames) > 0 {
+		z2mLocks, mqttClient, err := lock.Connect(cfg.MQTTURL, cfg.MQTTUsername, cfg.MQTTPassword, cfg.MQTTBaseTopic, cfg.LockNames)
+		if err != nil {
+			return err
+		}
+		defer mqttClient.Disconnect(250)
+		locks := make([]controller.LockCommander, 0, len(z2mLocks))
+		for _, l := range z2mLocks {
+			locks = append(locks, l)
+		}
+		ctrl.SetLocks(locks)
+		slog.Info("door locks enabled", "locks", cfg.LockNames)
+	}
 
 	// HTTP status/health server.
 	mux := http.NewServeMux()

@@ -18,4 +18,11 @@ services:
       - type: bind
         source: /home/pi/verisure-roborock/data
         target: /data
+    networks:
+      - default
+      - zigbee
     restart: unless-stopped
+
+networks:
+  zigbee:
+    external: true

@@ -13,6 +13,11 @@ const (
 // IsArmedAway reports whether the alarm is in the away-armed state.
 func (a ArmState) IsArmedAway() bool { return a == ArmStateArmedAway }
 
+// IsArmed reports whether the alarm is armed in any mode (away or home).
+func (a ArmState) IsArmed() bool {
+	return a == ArmStateArmedAway || a == ArmStateArmedHome
+}
+
 // IsDisengaged reports whether the alarm is disarmed or home-armed
 // (either way, someone is home and the vacuum should stop).
 func (a ArmState) IsDisengaged() bool {
