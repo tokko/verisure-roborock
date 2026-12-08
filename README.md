@@ -213,6 +213,15 @@ docker compose up -d --build
 
 Compose bind-mounts `/home/pi/verisure-roborock/data` to `/data` for persistent `state.json`, `roborock-auth.json`, and `xiaomi-auth.json`. No host port is published; the HTTP health, status, and MFA endpoints are available only inside the container. Check the service with `docker compose ps` and `docker compose logs --tail=100`.
 
+The Pi deployment controls two Danalock V3 locks paired in Zigbee2MQTT, `Main door` and `Basement`, configured in `/home/pi/verisure-roborock/.env` as:
+
+```bash
+DANALOCK_NAMES=Main door,Basement
+MQTT_URL=tcp://mosquitto:1883
+```
+
+The container joins the external `zigbee` Docker network to reach Mosquitto. To add another lock, pair it in Zigbee2MQTT, append its friendly name to `DANALOCK_NAMES`, and run `docker compose up -d` to recreate the container; the startup log lists the enabled locks (`door locks enabled`).
+
 If Verisure SMS MFA is requested, submit the code from the Pi without exposing a port:
 
 ```bash
