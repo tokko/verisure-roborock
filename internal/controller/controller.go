@@ -50,6 +50,10 @@ type VacuumCommander interface {
 	Charge(ctx context.Context) error
 }
 
+// lockExitDelay gives time to close the door after arming before the locks
+// engage, matching Verisure's 45 s exit delay.
+const lockExitDelay = 45 * time.Second
+
 // LockCommander abstracts a single door lock for testing.
 type LockCommander interface {
 	Name() string
@@ -94,6 +98,7 @@ type Controller struct {
 	locks    []LockCommander
 	lockWant lockAction      // pending command; retried each poll until all locks confirm
 	lockDone map[string]bool // locks that confirmed lockWant
+	lockAt   time.Time       // earliest time a pending lock may be sent (exit delay)
 
 	mu        sync.RWMutex // protects state (read by HTTP handler, written by poll goroutine)
 	state     ControlState
@@ -145,6 +150,17 @@ func (c *Controller) Run(ctx context.Context) error {
 		if failures > 0 {
 			slog.Debug("controller: poll back-off", "failures", failures, "wait", wait)
 		}
+		// Wake early to send a delayed lock command once its exit delay ends.
+		if d := time.Until(c.lockAt); c.lockWant == lockActionLock && d > 0 && d < wait {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(d):
+			}
+			c.applyLocks(ctx)
+			continue
+		}
+
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -212,6 +228,8 @@ func (c *Controller) poll(ctx context.Context) bool {
 	switch {
 	case alarm.IsArmed():
 		c.setLockWant(lockActionLock)
+		c.lockAt = time.Now().Add(lockExitDelay)
+		slog.Info("controller: locking after exit delay", "delay", lockExitDelay)
 	case alarm == verisure.ArmStateDisarmed && prev.IsArmed():
 		c.setLockWant(lockActionUnlock)
 	default:
@@ -533,12 +551,16 @@ func (c *Controller) reconcileOnStartup(ctx context.Context) {
 func (c *Controller) setLockWant(a lockAction) {
 	c.lockWant = a
 	c.lockDone = make(map[string]bool, len(c.locks))
+	c.lockAt = time.Time{}
 }
 
 // applyLocks sends the pending lock command to every lock that has not yet
 // confirmed it. Failures are retried on the next poll.
 func (c *Controller) applyLocks(ctx context.Context) {
 	if c.lockWant == lockActionNone || len(c.locks) == 0 {
+		return
+	}
+	if c.lockWant == lockActionLock && time.Now().Before(c.lockAt) {
 		return
 	}
 	pending := 0

@@ -110,7 +110,7 @@ All configuration is via environment variables (or `.env`). Run `make fetch-toke
 | `CLEAN_COOLDOWN_ENABLED` | no | `true` | Set `false` to ignore recent clean history |
 | `CLEAN_COOLDOWN` | no | `24h` | Skip vacuum if it cleaned within this window |
 | `ROBOROCK_TIMEOUT` | no | `10s` | Per-command UDP timeout when `ROBOROCK_CONTROL=local` |
-| `DANALOCK_NAMES` | no | — | Comma-separated Zigbee2MQTT friendly names of door locks. Locks on ARMED_AWAY/ARMED_HOME; unlocks only on an observed armed → DISARMED transition (never on startup) |
+| `DANALOCK_NAMES` | no | — | Comma-separated Zigbee2MQTT friendly names of door locks. Locks 45 s after ARMED_AWAY/ARMED_HOME (exit delay to close the door); unlocks only on an observed armed → DISARMED transition (never on startup) |
 | `MQTT_URL` | with locks | — | MQTT broker used by Zigbee2MQTT, e.g. `tcp://mosquitto:1883` |
 | `MQTT_USERNAME` / `MQTT_PASSWORD` | no | — | MQTT credentials |
 | `MQTT_BASE_TOPIC` | no | `zigbee2mqtt` | Zigbee2MQTT base topic |
